@@ -5,6 +5,14 @@ Uses the multi-agent orchestrated architecture with 9 specialized agents.
 import sys
 import os
 
+# Windows consoles often default to a non-UTF-8 codepage (e.g. cp1252), which
+# raises UnicodeEncodeError on any print() containing emoji/unicode symbols —
+# and such text can come from LLM output or scraped dataset names/titles that
+# we don't control. Force UTF-8 stdout/stderr so those never crash the pipeline.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 

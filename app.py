@@ -7,6 +7,15 @@ from datetime import datetime
 from flask import Flask, render_template, request, jsonify, Response, send_from_directory
 from werkzeug.utils import secure_filename
 
+# Windows consoles often default to a non-UTF-8 codepage (e.g. cp1252), which
+# raises UnicodeEncodeError on any print() containing emoji/unicode symbols —
+# and such text can come from LLM output or scraped dataset names/titles that
+# we don't control. Force UTF-8 stdout/stderr so those never crash a pipeline
+# thread (print() is monkey-patched below to also stream to the browser).
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from agents.orchestrator import OrchestratorAgent
 

@@ -11,7 +11,6 @@ Placeholders replaced (via str.replace, NOT str.format):
 """
 
 import ast
-import json
 
 # Ten allowed model class names
 ALLOWED_MODEL_CLASSES = {
@@ -74,8 +73,10 @@ def fill_template(template_str: str, variables_dict: dict) -> str:
     # --- Convert hyperparams to a Python dict-literal string ---
     hyperparams = variables_dict["hyperparams"]
     if isinstance(hyperparams, dict):
-        # json.dumps gives valid Python for most primitive types
-        hyperparams_str = json.dumps(hyperparams)
+        # repr() (not json.dumps) so None/True/False render as Python literals,
+        # not JSON's null/true/false — those are undefined names in Python and
+        # raise NameError when the template is executed.
+        hyperparams_str = repr(hyperparams)
     elif isinstance(hyperparams, str):
         hyperparams_str = hyperparams.strip()
         # Basic safety: try to parse it as a Python literal to catch obvious garbage

@@ -119,7 +119,7 @@ for col in categorical_cols:
 
 # (g) For classification: LabelEncoder on target column too
 if PROBLEM_TYPE == "classification":
-    if df[TARGET_COLUMN].dtype == object or str(df[TARGET_COLUMN].dtype) == "category":
+    if not pd.api.types.is_numeric_dtype(df[TARGET_COLUMN]):
         df[TARGET_COLUMN] = _le.fit_transform(df[TARGET_COLUMN].astype(str))
 
 # (h) Drop any remaining NaN rows
@@ -481,7 +481,7 @@ for col in categorical_cols:
 
 # (g) For classification: LabelEncoder on target column too
 if PROBLEM_TYPE in ("classification", "nlp"):
-    if df[TARGET_COLUMN].dtype == object or str(df[TARGET_COLUMN].dtype) == "category":
+    if not pd.api.types.is_numeric_dtype(df[TARGET_COLUMN]):
         df[TARGET_COLUMN] = _le.fit_transform(df[TARGET_COLUMN].astype(str))
 
 # (h) Drop any remaining NaN rows

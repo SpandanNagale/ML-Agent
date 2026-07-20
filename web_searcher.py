@@ -326,7 +326,7 @@ def download_kaggle_dataset(kaggle_ref: str, output_dir: str = "outputs",
                 if os.path.exists(csv_path):
                     os.remove(csv_path)
                 os.rename(extracted, csv_path)
-                print(f"    Extracted: {largest} → dataset.csv")
+                print(f"    Extracted: {largest} -> dataset.csv")
             else:
                 # Extract all and hope for the best
                 zf.extractall(output_dir)
@@ -408,10 +408,10 @@ def validate_and_rank_urls(url_list: list[dict]) -> list[dict]:
             entry["_validated"] = True
             entry["_content_length"] = result["content_length"]
             entry["_content_type"] = result["content_type"]
-            print("✓ OK")
+            print("OK")
             validated.append(entry)
         else:
-            print("✗ FAILED")
+            print("FAILED")
 
     # Rank by file size (ascending) — prefer smaller datasets for speed
     # Entries with unknown size (0) go last
