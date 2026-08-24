@@ -29,6 +29,11 @@ class BaseAgent:
     def __init__(self, ollama_url: str = OLLAMA_BASE_URL):
         self.ollama_url = ollama_url
         self.conversation_history: list[dict] = []
+        # Ollama reports these per call (prompt_eval_count/eval_count); kept
+        # here mainly for bench/ token accounting, which has no other way to
+        # see them since _call_llm only returns the message content.
+        self.total_prompt_tokens = 0
+        self.total_completion_tokens = 0
 
     def _call_llm(self, prompt: str, expect_json: bool = True) -> str:
         """Call the local Ollama LLM."""
@@ -67,6 +72,8 @@ class BaseAgent:
             response.raise_for_status()
             result = response.json()
             content = result["message"]["content"]
+            self.total_prompt_tokens += result.get("prompt_eval_count", 0) or 0
+            self.total_completion_tokens += result.get("eval_count", 0) or 0
             self.conversation_history.append({"role": "assistant", "content": content})
             return content
         except requests.exceptions.ConnectionError:

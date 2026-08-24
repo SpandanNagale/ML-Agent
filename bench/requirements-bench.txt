@@ -1,0 +1,17 @@
+# Extra dependencies for the benchmark harness (bench/) — not needed to run
+# the agent itself, only to run/report the benchmark suite.
+#
+#   pip install -r requirements.txt -r bench/requirements-bench.txt
+#
+# autogluon.tabular and flaml are heavy (multi-GB, many transitive deps) and
+# optional: if either is missing, that competitor's runs are recorded with
+# status=crash / failure_category=unknown (an environment gap, not a modeling
+# failure) rather than blocking the rest of the suite.
+openml
+psutil
+matplotlib
+pyyaml
+scikit-learn
+lightgbm
+autogluon.tabular
+flaml[automl]

@@ -183,6 +183,14 @@ function handleStateUpdate(state) {
         }
     }
 
+    // Show leakage audit findings
+    if (state.audit_findings && state.audit_findings.length && !$('#section-audit').dataset.shown) {
+        showAudit(state.audit_findings, state.audit_verdict);
+    }
+    if (stage === 'leakage_blocked') {
+        showAuditBlocked();
+    }
+
     // Show model selection
     if (stage === 'models_ready' || stage === 'generating' || stage === 'training') {
         if (state.models && !$('#section-models').dataset.shown) {
@@ -227,6 +235,49 @@ function showAnalysis(analysis) {
         </div>
         <p style="margin-top:12px;font-size:0.82rem;color:var(--text-secondary)">${analysis.explanation || ''}</p>
     `;
+}
+
+// ---- Show Leakage Audit ----
+function showAudit(findings, verdict) {
+    const el = $('#section-audit');
+    el.style.display = '';
+    el.dataset.shown = '1';
+
+    const badge = $('#audit-verdict-badge');
+    badge.textContent = verdict;
+    badge.className = `badge badge-${verdict === 'blocked' ? 'blocked' : verdict}`;
+
+    const content = $('#audit-content');
+    content.innerHTML = findings.map(f => `
+        <div class="finding-card finding-${f.severity}">
+            <h4>${f.check_name}</h4>
+            <p>${f.explanation}</p>
+        </div>
+    `).join('');
+}
+
+function showAuditBlocked() {
+    const content = $('#audit-content');
+    if (!content || content.querySelector('.audit-actions')) return; // already rendered
+    const actions = document.createElement('div');
+    actions.className = 'audit-actions';
+    actions.innerHTML = `
+        <button class="btn btn-danger" id="btn-approve-audit">Continue Anyway</button>
+        <span style="font-size:0.78rem;color:var(--text-secondary);align-self:center">
+            A CRITICAL leakage finding halted the pipeline. Review the findings above before continuing.
+        </span>
+    `;
+    content.appendChild(actions);
+    $('#btn-approve-audit').addEventListener('click', approveAudit);
+}
+
+async function approveAudit() {
+    $('#btn-approve-audit').disabled = true;
+    try {
+        await fetch('/api/approve-audit', { method: 'POST' });
+    } catch (err) {
+        appendLog('Failed to approve audit: ' + err.message, 'error');
+    }
 }
 
 // ---- Show Datasets ----
@@ -407,7 +458,7 @@ async function resetPipeline() {
     problemInput.value = '';
 
     // Hide sections
-    ['section-analysis', 'section-datasets', 'section-upload', 'section-models', 'section-result'].forEach(id => {
+    ['section-analysis', 'section-audit', 'section-datasets', 'section-upload', 'section-models', 'section-result'].forEach(id => {
         const el = document.getElementById(id);
         el.style.display = 'none';
         delete el.dataset.shown;

@@ -1,0 +1,26 @@
+# Thresholds for LeakageAuditorAgent's checks (agents/leakage_auditor.py,
+# auditor/checks.py). Any key omitted here falls back to the default in
+# auditor/config.py, so a partial file is safe.
+
+test_size: 0.2
+random_state: 42
+
+adversarial_validation:
+  warn_auc: 0.60
+  critical_auc: 0.75
+  cv_folds: 5
+
+single_feature_sweep:
+  tolerance: 0.02
+  max_columns: 200
+
+near_duplicate_rows:
+  jaccard_threshold: 0.95
+  minhash_permutations: 64
+
+temporal_split_check:
+  critical_gap: 0.05
+
+target_correlation_scan:
+  critical_threshold: 0.95
+  suspicious_name_regex: "target|label|outcome|score|result|is_|_flag|y_true|prediction"

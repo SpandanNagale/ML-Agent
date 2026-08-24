@@ -39,6 +39,9 @@ pipeline_state = {
     "error": None,
     "uploaded_dataset": None,
     "report": None,
+    "audit_findings": [],
+    "audit_verdict": "clean",
+    "audit_report_path": None,
 }
 
 log_history = []
@@ -63,6 +66,7 @@ def reset_state():
         "code_result": None, "saved_files": None,
         "training_result": None, "error": None,
         "uploaded_dataset": None, "report": None,
+        "audit_findings": [], "audit_verdict": "clean", "audit_report_path": None,
     }
     log_history.clear()
 
@@ -97,6 +101,9 @@ def api_status():
             "error": pipeline_state["error"],
             "uploaded_dataset": pipeline_state["uploaded_dataset"],
             "report": pipeline_state["report"],
+            "audit_findings": pipeline_state["audit_findings"],
+            "audit_verdict": pipeline_state["audit_verdict"],
+            "audit_report_path": pipeline_state["audit_report_path"],
         }
     return jsonify(safe)
 
@@ -222,64 +229,110 @@ def api_select_dataset():
             preproc = orchestrator.run_preprocessing_planning()
             with state_lock: pipeline_state["preprocessing"] = preproc
 
-            # Stage 5
-            emit_log("[Stage 5] ModelSelectorAgent (gemma4) selecting model...", "stage")
-            with state_lock: pipeline_state["stage"] = "finding_models"
-            selection = orchestrator.run_model_selection()
+            # Stage 4.5
+            emit_log("[Stage 4.5] LeakageAuditorAgent (gemma4) auditing for leakage...", "stage")
+            with state_lock: pipeline_state["stage"] = "leakage_audit"
+            audit = orchestrator.run_leakage_audit()
             with state_lock:
-                pipeline_state["model_selection"] = selection
-                pipeline_state["stage"] = "models_ready"
-            primary = selection.get("primary_model", {})
-            emit_log(f"Selected: {primary.get('name')} ({primary.get('library')})", "model")
-            emit_log(f"Params: {primary.get('hyperparameters', {})}", "info")
-            emit_log(f"Fallback: {selection.get('fallback_model', {}).get('name', 'N/A')}", "info")
-            emit_log("Proceeding to code generation and training...", "prompt")
+                pipeline_state["audit_findings"] = audit["findings"]
+                pipeline_state["audit_verdict"] = audit["verdict"]
+                pipeline_state["audit_report_path"] = audit["report_path"]
+            for f in audit["findings"]:
+                emit_log(f"[{f['severity'].upper()}] {f['check_name']}: {f['explanation'][:140]}",
+                          "error" if f["severity"] == "critical" else ("warning" if f["severity"] == "warn" else "success"))
 
-            # Stage 6
-            emit_log("[Stage 6] CodeGeneratorAgent (qwen-coder) writing code...", "stage")
-            with state_lock: pipeline_state["stage"] = "generating"
-            saved = orchestrator.run_code_generation()
+            if audit["verdict"] == "blocked":
+                with state_lock: pipeline_state["stage"] = "leakage_blocked"
+                emit_log("Leakage audit found a CRITICAL issue. Review the findings and approve to continue.", "prompt")
+                return
 
-            # Stage 7
-            emit_log("[Stage 7] ExecutorValidatorAgent (qwen-coder) training...", "stage")
-            with state_lock: pipeline_state["stage"] = "training"
+            _run_from_model_selection()
+
+        except Exception as e:
+            with state_lock:
+                pipeline_state["stage"] = "error"
+                pipeline_state["error"] = str(e)
+            emit_log(f"Error: {e}", "error")
+        finally:
+            builtins.print = _original_print
+
+    threading.Thread(target=run, daemon=True).start()
+    return jsonify({"ok": True})
+
+
+def _run_from_model_selection():
+    """Stage 5 onward — shared by the normal flow and /api/approve-audit's resume."""
+    # Stage 5
+    emit_log("[Stage 5] ModelSelectorAgent (gemma4) selecting model...", "stage")
+    with state_lock: pipeline_state["stage"] = "finding_models"
+    selection = orchestrator.run_model_selection()
+    with state_lock:
+        pipeline_state["model_selection"] = selection
+        pipeline_state["stage"] = "models_ready"
+    primary = selection.get("primary_model", {})
+    emit_log(f"Selected: {primary.get('name')} ({primary.get('library')})", "model")
+    emit_log(f"Params: {primary.get('hyperparameters', {})}", "info")
+    emit_log(f"Fallback: {selection.get('fallback_model', {}).get('name', 'N/A')}", "info")
+    emit_log("Proceeding to code generation and training...", "prompt")
+
+    # Stage 6
+    emit_log("[Stage 6] CodeGeneratorAgent (qwen-coder) writing code...", "stage")
+    with state_lock: pipeline_state["stage"] = "generating"
+    saved = orchestrator.run_code_generation()
+
+    # Stage 7
+    emit_log("[Stage 7] ExecutorValidatorAgent (qwen-coder) training...", "stage")
+    with state_lock: pipeline_state["stage"] = "training"
+    orchestrator.run_execution()
+
+    # Stage 8 (debug loop)
+    while not orchestrator.state.execution_result.success:
+        if orchestrator.state.fix_attempts >= orchestrator.state.max_fix_attempts:
+            break
+        emit_log(f"[Stage 8] DebuggerAgent (qwen-coder) fixing...", "stage")
+        if orchestrator.run_debug_cycle():
             orchestrator.run_execution()
+        else:
+            break
 
-            # Stage 8 (debug loop)
-            while not orchestrator.state.execution_result.success:
-                if orchestrator.state.fix_attempts >= orchestrator.state.max_fix_attempts:
-                    break
-                emit_log(f"[Stage 8] DebuggerAgent (qwen-coder) fixing...", "stage")
-                if orchestrator.run_debug_cycle():
-                    orchestrator.run_execution()
-                else:
-                    break
+    result = orchestrator.state.execution_result
+    with state_lock:
+        pipeline_state["training_result"] = result.to_dict()
+        pipeline_state["stage"] = "done" if result.success else "failed"
 
-            result = orchestrator.state.execution_result
-            with state_lock:
-                pipeline_state["training_result"] = result.to_dict()
-                pipeline_state["stage"] = "done" if result.success else "failed"
+    if result.success:
+        emit_log("=" * 50, "success")
+        emit_log("ALL DONE! Pipeline trained successfully!", "success")
+        emit_log("=" * 50, "success")
+        if result.accuracy:
+            emit_log(f"Model Accuracy: {result.accuracy}", "success")
+        for mf in result.model_files:
+            emit_log(f"Model: {os.path.basename(mf)}", "success")
 
-            if result.success:
-                emit_log("=" * 50, "success")
-                emit_log("ALL DONE! Pipeline trained successfully!", "success")
-                emit_log("=" * 50, "success")
-                if result.accuracy:
-                    emit_log(f"Model Accuracy: {result.accuracy}", "success")
-                for mf in result.model_files:
-                    emit_log(f"Model: {os.path.basename(mf)}", "success")
+        # Stage 9
+        emit_log("[Stage 9] ReportAgent (gemma4) generating summary...", "stage")
+        try:
+            report = orchestrator.run_report()
+            with state_lock: pipeline_state["report"] = report
+            emit_log("Report generated!", "success")
+        except Exception as e:
+            emit_log(f"Report generation failed: {e}", "warning")
+    else:
+        emit_log("Training failed after all attempts.", "error")
 
-                # Stage 9
-                emit_log("[Stage 9] ReportAgent (gemma4) generating summary...", "stage")
-                try:
-                    report = orchestrator.run_report()
-                    with state_lock: pipeline_state["report"] = report
-                    emit_log("Report generated!", "success")
-                except Exception as e:
-                    emit_log(f"Report generation failed: {e}", "warning")
-            else:
-                emit_log("Training failed after all attempts.", "error")
 
+@app.route("/api/approve-audit", methods=["POST"])
+def api_approve_audit():
+    if orchestrator is None or orchestrator.state.audit_verdict != "blocked":
+        return jsonify({"error": "No blocked leakage audit to approve"}), 400
+
+    orchestrator.approve_audit()
+    emit_log("Human approved continuing past the CRITICAL leakage finding(s).", "warning")
+
+    def run():
+        builtins.print = lambda *a, **k: (_original_print(*a, **k), emit_log(" ".join(str(x) for x in a).rstrip(), "pipeline"))
+        try:
+            _run_from_model_selection()
         except Exception as e:
             with state_lock:
                 pipeline_state["stage"] = "error"

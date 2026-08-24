@@ -120,6 +120,14 @@ Follow the interactive prompts to define your ML problem and view raw log dumps 
 
 ---
 
+## 📊 Benchmark
+
+`bench/` measures this agent end-to-end against real baselines on 15 datasets pinned from OpenML (`python -m bench.run`, then `python -m bench.report`): a majority/median floor, a hand-built LightGBM baseline (standard encoding, no tuning), AutoGluon (`medium_quality`), and FLAML — all on identical splits and seeds, each run isolated in its own subprocess with a timeout and memory cap. Every run appends to `bench/results.db` with a timestamp and git SHA, so nothing is overwritten and regressions are traceable across commits. `bench/RESULTS.md` reports win/tie/loss by non-overlapping bootstrap confidence intervals (never point estimates alone), per-dataset metrics, cost per point of improvement, and a full failure-mode taxonomy.
+
+**Limitations, stated plainly**: 15 datasets is a small sample — read results as directional, not definitive. 12 of the 15 come from OpenML-CC18, which is clean, pre-curated tabular data, not representative of the messy, real-world datasets this agent will actually meet. AutoGluon's `medium_quality` preset trades accuracy for speed; `best_quality` would likely close some of the gap shown here. The agent's generated pipelines expose no reusable inference path, so held-out scoring required reproducing their (deterministic) preprocessing externally — see `bench/competitors/agent_competitor.py` for exactly what that means for the numbers.
+
+---
+
 ## ⚠️ Notes & Best Practices
 
 *   **Ollama Speed**: Execution speed depends heavily on your hardware capabilities (especially CPU/GPU memory). Ensure Ollama has enough resources allocated to avoid connection timeouts.

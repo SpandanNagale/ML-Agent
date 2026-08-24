@@ -1,0 +1,200 @@
+# 15 datasets pinned by exact OpenML task ID, spanning binary classification,
+# multiclass classification, and regression, from ~700 to ~96k rows, mixing
+# numeric-only and mixed-type (numeric + categorical) feature sets.
+#
+# content_hash pins the actual downloaded data (bench/data.py:compute_content_hash)
+# so the suite is reproducible even if OpenML mutates a dataset underneath us —
+# a hash mismatch on load raises DataIntegrityError instead of silently
+# benchmarking against different data than the suite was designed against.
+#
+# NOTE ON SOURCING: OpenML-CC18 (study id 99) is a classification-only
+# benchmark suite — it has no regression tasks. The 5 regression datasets
+# below are pulled from OpenML-CTR23 (study id 353), the equivalent curated
+# suite for tabular regression, using the exact same task-id-pinning and
+# content-hashing approach. This is a deliberate deviation from a literal
+# "15 from CC-18" reading, called out explicitly rather than silently
+# mislabeling CTR23 datasets as CC-18. See README for a link to both suites.
+
+datasets:
+  # ---- binary classification (source: OpenML-CC18, study 99) ----
+  - key: banknote_auth
+    task_id: 10093
+    dataset_id: 1462
+    name: banknote-authentication
+    task_type: binary_classification
+    target: Class
+    source_suite: OpenML-CC18
+    n_rows: 1372
+    n_features: 4
+    feature_mix: numeric_only
+    content_hash: 58139f99b38a5fb0e4946e937b0a51b413d02e515a9ae8eb1f1863ad69d353d0
+
+  - key: credit_g
+    task_id: 31
+    dataset_id: 31
+    name: credit-g
+    task_type: binary_classification
+    target: class
+    source_suite: OpenML-CC18
+    n_rows: 1000
+    n_features: 20
+    feature_mix: mixed
+    content_hash: 97e50810f2a1108ed21c9a48ab9a96a4c7a8e88e5a94ba9d57a01099b781ab0b
+
+  - key: spambase
+    task_id: 43
+    dataset_id: 44
+    name: spambase
+    task_type: binary_classification
+    target: class
+    source_suite: OpenML-CC18
+    n_rows: 4601
+    n_features: 57
+    feature_mix: numeric_only
+    content_hash: 9f543015df1b5668912c3849661159e3c5814074553b82234dd4fc87f6c42652
+
+  - key: sick
+    task_id: 3021
+    dataset_id: 38
+    name: sick
+    task_type: binary_classification
+    target: Class
+    source_suite: OpenML-CC18
+    n_rows: 3772
+    n_features: 29
+    feature_mix: mixed
+    content_hash: 1c0da8b786cf6306b2b41b8f788ea055f474c18f557e24c7ab6167a8f24f6fc6
+
+  - key: numerai28_6
+    task_id: 167120
+    dataset_id: 23517
+    name: numerai28.6
+    task_type: binary_classification
+    target: attribute_21
+    source_suite: OpenML-CC18
+    n_rows: 96320
+    n_features: 21
+    feature_mix: numeric_only
+    content_hash: ca21fe294d495f0d0f22464b4fb2ffd7fb5c9312f475b0221ef698ac9a3ce858
+
+  # ---- multiclass classification (source: OpenML-CC18, study 99) ----
+  - key: eucalyptus
+    task_id: 2079
+    dataset_id: 188
+    name: eucalyptus
+    task_type: multiclass_classification
+    target: Utility
+    source_suite: OpenML-CC18
+    n_rows: 736
+    n_features: 19
+    feature_mix: mixed
+    content_hash: 63bd7bc0394b42d3d56b1c03f0908f835554248135febeca52c293dc609936e9
+
+  - key: car
+    task_id: 146821
+    dataset_id: 40975
+    name: car
+    task_type: multiclass_classification
+    target: class
+    source_suite: OpenML-CC18
+    n_rows: 1728
+    n_features: 6
+    feature_mix: categorical_only
+    content_hash: ddd606acc055913017a6f358af5bb4b2ab297e87cbfd734d92ab7cb767a12cc7
+
+  - key: segment
+    task_id: 146822
+    dataset_id: 40984
+    name: segment
+    task_type: multiclass_classification
+    target: class
+    source_suite: OpenML-CC18
+    n_rows: 2310
+    n_features: 16
+    feature_mix: numeric_only
+    content_hash: 4d098c3a07c39905f3a5a12bde621afb106afc5a4f29812ba28570475318bc91
+
+  - key: satimage
+    task_id: 2074
+    dataset_id: 182
+    name: satimage
+    task_type: multiclass_classification
+    target: class
+    source_suite: OpenML-CC18
+    n_rows: 6430
+    n_features: 36
+    feature_mix: numeric_only
+    content_hash: dc37eaf0b5991dae4f7ff5ee8b5ed79f1d2b3646dfe793eff5072c72d6a90a41
+
+  - key: letter
+    task_id: 6
+    dataset_id: 6
+    name: letter
+    task_type: multiclass_classification
+    target: class
+    source_suite: OpenML-CC18
+    n_rows: 20000
+    n_features: 16
+    feature_mix: numeric_only
+    content_hash: fa4bcd8345f220b3cfb916fad09aa1dd5217b8c0915bd9551515b5ae03da170a
+
+  # ---- regression (source: OpenML-CTR23, study 353 — see note above) ----
+  - key: concrete_strength
+    task_id: 361237
+    dataset_id: 44959
+    name: concrete_compressive_strength
+    task_type: regression
+    target: strength
+    source_suite: OpenML-CTR23
+    n_rows: 1030
+    n_features: 8
+    feature_mix: numeric_only
+    content_hash: 727222f03a071804431277dd3b14ddf0107fb5220642b6c9a59240fa8641d107
+
+  - key: auction_verification
+    task_id: 361236
+    dataset_id: 44958
+    name: auction_verification
+    task_type: regression
+    target: verification.time
+    source_suite: OpenML-CTR23
+    n_rows: 2043
+    n_features: 7
+    feature_mix: mixed
+    content_hash: b4cbc5b2405f70df9cc03db08a7af5dccfc27e859ac05799808e4fa5b79331d3
+
+  - key: abalone
+    task_id: 361234
+    dataset_id: 44956
+    name: abalone
+    task_type: regression
+    target: rings
+    source_suite: OpenML-CTR23
+    n_rows: 4177
+    n_features: 8
+    feature_mix: mixed
+    content_hash: d3874cd2454022a8408dcd9592bdb451396ad5c3c32bc2288097b04267cb66bf
+
+  - key: miami_housing
+    task_id: 361260
+    dataset_id: 44983
+    name: miami_housing
+    task_type: regression
+    target: SALE_PRC
+    source_suite: OpenML-CTR23
+    n_rows: 13932
+    n_features: 15
+    feature_mix: numeric_only
+    content_hash: 2a452cfc654e0a5dd8dabc07065365756eee0dde6557d3df904a0623cdfd5a25
+
+  - key: diamonds
+    task_id: 361257
+    dataset_id: 44979
+    name: diamonds
+    task_type: regression
+    target: price
+    source_suite: OpenML-CTR23
+    n_rows: 53940
+    n_features: 9
+    feature_mix: mixed
+    content_hash: 925e80b2051488979bae02989f20d8fe4c4c25493e8cfd2d444bd1a870849dff

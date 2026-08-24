@@ -16,6 +16,16 @@ venv.bak/
 kaggle.json
 outputs/
 
+# Benchmark: downloaded dataset cache, results DB/report, and figures are all
+# regenerable via `python -m bench.run` + `python -m bench.report` — the
+# source (bench/*.py, bench/datasets.yaml) is what's tracked.
+bench/cache/
+bench/results.db
+bench/results.db-*
+bench/results.csv
+bench/RESULTS.md
+bench/figures/
+
 # IDE / Editor configurations
 .vscode/
 .idea/

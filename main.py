@@ -2,6 +2,7 @@
 ML Pipeline Agent — CLI Entry Point
 Uses the multi-agent orchestrated architecture with 9 specialized agents.
 """
+import argparse
 import sys
 import os
 
@@ -21,6 +22,11 @@ from web_searcher import download_kaggle_dataset
 
 
 def main():
+    parser = argparse.ArgumentParser(description="ML Pipeline Architect — Multi-Agent System")
+    parser.add_argument("--skip-audit", action="store_true",
+                         help="Skip the LeakageAuditorAgent stage (recorded in the run manifest).")
+    args = parser.parse_args()
+
     print("=" * 60)
     print("  ML Pipeline Architect — Multi-Agent System")
     print("  Orchestrator: gemma4 | Coder: qwen2.5-coder:14b")
@@ -168,6 +174,35 @@ def main():
     except Exception as e:
         print(f"Error planning preprocessing: {e}")
         return
+
+    # --- Stage 4.5: Leakage Audit ---
+    print("\n" + "-" * 60)
+    if args.skip_audit:
+        orchestrator.skip_leakage_audit()
+    else:
+        try:
+            orchestrator.run_leakage_audit()
+        except Exception as e:
+            print(f"Error during leakage audit: {e}")
+            return
+
+        if orchestrator.state.audit_verdict == "blocked":
+            print("\n" + "=" * 60)
+            print("  LEAKAGE AUDIT BLOCKED THIS RUN")
+            print("=" * 60)
+            for f in orchestrator.state.audit_findings:
+                if f["severity"] == "critical":
+                    print(f"\n  [CRITICAL] {f['check_name']}")
+                    print(f"    {f['explanation']}")
+            print(f"\n  Full report: {orchestrator.state.audit_report_path}")
+            confirm = input(
+                "\n  Type YES to continue anyway, or anything else to abort: "
+            ).strip()
+            if confirm != "YES":
+                print("  Aborted. Generated code was not produced.")
+                return
+            orchestrator.approve_audit()
+            print("  Continuing — human approval recorded.")
 
     # --- Stage 5: Model Selection ---
     print("\n" + "-" * 60)

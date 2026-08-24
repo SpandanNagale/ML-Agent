@@ -10,6 +10,7 @@ from agents.problem_analyst import ProblemAnalystAgent
 from agents.dataset_hunter import DatasetHunterAgent
 from agents.schema_inspector import SchemaInspectorAgent
 from agents.preprocessing_planner import PreprocessingPlannerAgent
+from agents.leakage_auditor import LeakageAuditorAgent
 from agents.model_selector import ModelSelectorAgent
 from agents.code_generator import CodeGeneratorAgent
 from agents.executor_validator import ExecutorValidatorAgent
@@ -22,7 +23,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-def _save_pipeline_files(generated: dict, output_dir: str = "outputs") -> dict:
+def _save_pipeline_files(generated: dict, output_dir: str = "outputs", audit_info: dict = None) -> dict:
     """Save generated pipeline code to files."""
     from datetime import datetime
     os.makedirs(output_dir, exist_ok=True)
@@ -40,7 +41,7 @@ def _save_pipeline_files(generated: dict, output_dir: str = "outputs") -> dict:
         p = os.path.join(output_dir, f"requirements_{timestamp}.txt")
         with open(p, "w", encoding="utf-8") as f: f.write("\n".join(generated["requirements"]))
         saved["requirements"] = p
-    meta = {"timestamp": timestamp, "files": saved}
+    meta = {"timestamp": timestamp, "files": saved, "leakage_audit": audit_info or {}}
     mp = os.path.join(output_dir, f"metadata_{timestamp}.json")
     with open(mp, "w", encoding="utf-8") as f: json.dump(meta, f, indent=2)
     saved["metadata"] = mp
@@ -76,6 +77,7 @@ and escalation. You are the ONLY agent that communicates with the user."""
         self.dataset_hunter = DatasetHunterAgent(self.ollama_url)
         self.schema_inspector = SchemaInspectorAgent(self.ollama_url)
         self.preprocessing_planner = PreprocessingPlannerAgent(self.ollama_url)
+        self.leakage_auditor = LeakageAuditorAgent(self.ollama_url)
         self.model_selector = ModelSelectorAgent(self.ollama_url)
         self.code_generator = CodeGeneratorAgent(self.ollama_url)
         self.executor_validator = ExecutorValidatorAgent(self.ollama_url)
@@ -213,10 +215,52 @@ and escalation. You are the ONLY agent that communicates with the user."""
         return plan
 
     # =========================================================================
+    # STAGE 4.5: Leakage Audit
+    # =========================================================================
+    def run_leakage_audit(self, config_path: str = "auditor.yaml") -> dict:
+        """Stage 4.5: Audit for train/test leakage before model selection.
+        Any CRITICAL finding sets audit_verdict to 'blocked' — the caller must
+        check that and get human approval (approve_audit()) before proceeding
+        to run_model_selection()."""
+        print("\n[Stage 4.5] LeakageAuditorAgent auditing for leakage...")
+        self.state.stage = "leakage_audit"
+        self.state.audit_approved = False
+
+        dataset_path = self.state.dataset_local_path or os.path.join("outputs", "dataset.csv")
+        result = self.leakage_auditor.audit(
+            self.state.problem_spec, self.state.dataset_schema, dataset_path, config_path=config_path,
+        )
+        self.state.audit_findings = result["findings"]
+        self.state.audit_verdict = result["verdict"]
+        self.state.audit_report_path = result["report_path"]
+        self.state.audit_findings_path = result["findings_path"]
+
+        for f in result["findings"]:
+            print(f"  [{f['severity'].upper()}] {f['check_name']}: {f['explanation'][:120]}")
+        print(f"  Verdict: {self.state.audit_verdict.upper()} (report: {self.state.audit_report_path})")
+        return result
+
+    def skip_leakage_audit(self):
+        """Record that --skip-audit was used, for the run manifest."""
+        self.state.audit_skipped = True
+        self.state.audit_verdict = "clean"
+        self.state.audit_approved = True
+        print("\n[Stage 4.5] LeakageAuditorAgent skipped (--skip-audit). Recorded in run manifest.")
+
+    def approve_audit(self):
+        """Human explicitly approved continuing past a 'blocked' audit verdict."""
+        self.state.audit_approved = True
+
+    # =========================================================================
     # STAGE 5: Model Selection
     # =========================================================================
     def run_model_selection(self) -> dict:
         """Stage 5: Select the best model."""
+        if self.state.audit_verdict == "blocked" and not self.state.audit_approved:
+            raise RuntimeError(
+                "LeakageAuditorAgent blocked this run (CRITICAL finding). "
+                f"Review {self.state.audit_report_path} and call approve_audit() to continue."
+            )
         print("\n[Stage 5] ModelSelectorAgent selecting model...")
         self.state.stage = "model_selection"
 
@@ -265,7 +309,14 @@ and escalation. You are the ONLY agent that communicates with the user."""
                                   f'DATA_URL = "{url}"', code)
                     code_result["pipeline_code"] = code
 
-        saved = _save_pipeline_files(code_result)
+        audit_info = {
+            "skipped": self.state.audit_skipped,
+            "verdict": self.state.audit_verdict,
+            "approved": self.state.audit_approved,
+            "report_path": self.state.audit_report_path,
+            "findings_path": self.state.audit_findings_path,
+        }
+        saved = _save_pipeline_files(code_result, audit_info=audit_info)
         self.state.generated_code = code_result
         self.state.saved_files = saved
 
@@ -379,8 +430,11 @@ and escalation. You are the ONLY agent that communicates with the user."""
     # =========================================================================
     def run_full_pipeline_auto(self, problem_statement: str,
                                 dataset_choice: int = 0,
-                                kaggle_json_path: str = None) -> PipelineState:
-        """Run the entire pipeline automatically (for programmatic use)."""
+                                kaggle_json_path: str = None,
+                                skip_audit: bool = False) -> PipelineState:
+        """Run the entire pipeline automatically (for programmatic use).
+        A CRITICAL leakage finding halts the run here (no human is available
+        to approve in this fully-automatic path) unless skip_audit is set."""
         # Stage 1
         self.run_problem_analysis(problem_statement)
 
@@ -400,6 +454,16 @@ and escalation. You are the ONLY agent that communicates with the user."""
 
         # Stage 4
         self.run_preprocessing_planning()
+
+        # Stage 4.5
+        if skip_audit:
+            self.skip_leakage_audit()
+        else:
+            self.run_leakage_audit()
+            if self.state.audit_verdict == "blocked":
+                print("  [HALTED] Leakage audit found a CRITICAL issue and no human is available "
+                      "to approve in this automatic path. Aborting.")
+                return self.state
 
         # Stage 5
         self.run_model_selection()
@@ -425,7 +489,7 @@ and escalation. You are the ONLY agent that communicates with the user."""
         """Reset all agents and state."""
         self.state = PipelineState()
         for agent in [self.problem_analyst, self.dataset_hunter, self.schema_inspector,
-                      self.preprocessing_planner, self.model_selector, self.code_generator,
-                      self.executor_validator, self.debugger, self.report_agent]:
+                      self.preprocessing_planner, self.leakage_auditor, self.model_selector,
+                      self.code_generator, self.executor_validator, self.debugger, self.report_agent]:
             agent.reset()
         super().reset()

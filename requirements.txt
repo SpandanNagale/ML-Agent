@@ -2,3 +2,8 @@ flask
 requests
 pandas
 duckduckgo-search
+scikit-learn
+scipy
+lightgbm
+pyyaml
+pytest
