@@ -9,21 +9,12 @@ CRITICAL finding blocks the run pending human approval (agents/orchestrator.py
 run_model_selection()), and there is no human in an automated benchmark loop
 — equivalent to a real user running `python main.py --skip-audit`.
 
-READ THIS BEFORE CHANGING THE SCORING LOGIC BELOW:
-pipeline_templates.py trains a model, evaluates it against an INTERNAL 80/20
-split the generated script creates itself (hardcoded random_state=42 — not
-parameterized by our seed), saves only the fitted model (trained_model.joblib),
-and never emits prediction/inference code (CodeGeneratorAgent always leaves
-generated_code["prediction_code"] == "" in template mode). So there is no
-public surface in this repo for scoring the trained model against an
-EXTERNALLY held-out test set on the identical split/seed the other four
-competitors use — the only way to do that is to reproduce, exactly, the
-(deterministic, hardcoded, non-LLM) preprocessing recipe in the PREPROCESSING
-section shared by TEMPLATE_CLASSIFICATION and TEMPLATE_REGRESSION, fit on the
-same training rows the agent received, and apply it to our test rows.
-_replicate_template_preprocessing() below does that. This is a real,
-load-bearing limitation of the agent under benchmark (no inference path
-ships with a trained model) — it is surfaced in RESULTS.md, not hidden here.
+Scoring: TEMPLATE_CLASSIFICATION and TEMPLATE_REGRESSION save, next to
+trained_model.joblib, an inference_pipeline.joblib bundle
+{"pipeline": preprocessing+model, "target_encoder": LabelEncoder or None}
+that predicts on raw rows (unseen categories encode as -1). We score that
+artifact directly on our externally held-out test rows, so the bench measures
+exactly what the agent ships.
 """
 import os
 import tempfile
@@ -32,7 +23,6 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.preprocessing import LabelEncoder
 
 from agents.orchestrator import OrchestratorAgent
 from bench.competitors.base import BenchFailure, CompetitorResult
@@ -72,77 +62,6 @@ def _sum_tokens(orchestrator: OrchestratorAgent) -> tuple[int, int]:
             prompt += agent.total_prompt_tokens
             completion += agent.total_completion_tokens
     return prompt, completion
-
-
-def _replicate_template_preprocessing(train_csv_path: str, X_test: pd.DataFrame, target: str, problem_type: str):
-    """Mirrors pipeline_templates.py's `# === SECTION: PREPROCESSING ===` block
-    (identical in TEMPLATE_CLASSIFICATION and TEMPLATE_REGRESSION), fit on the
-    training data the agent actually received, applied to our held-out test
-    rows. Returns (X_test_transformed, target_encoder_or_None) where
-    target_encoder is the fitted LabelEncoder used on the target for
-    classification, or None for regression (target isn't encoded there).
-    """
-    # Read the training CSV back exactly like the generated script does, so
-    # dtype inference matches (pd.DataFrame kept in memory can differ subtly
-    # from a CSV round-trip, e.g. int64 columns with no NaNs vs floats).
-    df = pd.read_csv(train_csv_path, encoding="utf-8", on_bad_lines="skip")
-
-    null_pct = df.isnull().mean()
-    cols_to_drop = null_pct[null_pct > 0.60].index.tolist()
-    if cols_to_drop:
-        df = df.drop(columns=cols_to_drop)
-    X_test = X_test.drop(columns=[c for c in cols_to_drop if c in X_test.columns], errors="ignore")
-
-    numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
-    if target in numeric_cols:
-        numeric_cols.remove(target)
-    categorical_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
-    if target in categorical_cols:
-        categorical_cols.remove(target)
-
-    for c in numeric_cols:
-        median = df[c].median()
-        if df[c].isnull().any():
-            df[c] = df[c].fillna(median)
-        if c in X_test.columns:
-            X_test[c] = pd.to_numeric(X_test[c], errors="coerce").fillna(median)
-
-    for c in categorical_cols:
-        mode_vals = df[c].mode()
-        fill = mode_vals.iloc[0] if len(mode_vals) else "missing"
-        if df[c].isnull().any():
-            df[c] = df[c].fillna(fill)
-        if c in X_test.columns:
-            X_test[c] = X_test[c].fillna(fill)
-
-    for c in categorical_cols:
-        le = LabelEncoder()
-        train_str = df[c].astype(str)
-        le.fit(train_str)
-        df[c] = le.transform(train_str)
-        if c in X_test.columns:
-            test_str = X_test[c].astype(str)
-            known = set(le.classes_)
-            # Unseen-at-train-time categories in our external test split fall
-            # back to the most frequent training category — the generated
-            # pipeline has no defined behavior for this at all (no inference
-            # path exists), so this is bench's policy, not the agent's.
-            fallback = df[c].mode().iloc[0] if len(df[c].mode()) else 0
-            codes = test_str.map(lambda v: le.transform([v])[0] if v in known else fallback)
-            X_test[c] = codes
-
-    target_encoder = None
-    if problem_type == "classification" and not pd.api.types.is_numeric_dtype(df[target]):
-        target_encoder = LabelEncoder()
-        target_encoder.fit(df[target].astype(str))
-
-    # Match the template's column order: X = df.drop(columns=[target])
-    feature_order = [c for c in df.columns if c != target]
-    X_test = X_test.reindex(columns=feature_order)
-    if X_test.isnull().any().any():
-        X_test = X_test.fillna(0)  # last-resort guard; see module docstring
-
-    return X_test, target_encoder
 
 
 def _predict_proba_positive(model, X, positive_index: int) -> np.ndarray | None:
@@ -224,15 +143,17 @@ def run(X_train, y_train, X_test, task_type, seed, time_budget_s, dataset_meta) 
     if not exec_result.model_files:
         raise BenchFailure("serialization", "Execution reported success but no model file was found.")
 
+    bundle_path = os.path.join(os.path.dirname(exec_result.model_files[0]), "inference_pipeline.joblib")
     try:
-        model = joblib.load(exec_result.model_files[0])
+        bundle = joblib.load(bundle_path)
+        model, target_encoder = bundle["pipeline"], bundle["target_encoder"]
     except Exception as e:
-        raise BenchFailure("serialization", f"Could not load {exec_result.model_files[0]}: {e}") from e
+        raise BenchFailure("serialization", f"Could not load {bundle_path}: {e}") from e
 
-    try:
-        X_test_t, target_encoder = _replicate_template_preprocessing(str(train_csv), X_test.copy(), target, agent_problem_type)
-    except Exception as e:
-        raise BenchFailure("feature_engineering", f"Held-out preprocessing replication failed: {e}") from e
+    # CSV round-trip so dtypes match what the generated script inferred at training time.
+    test_csv = work_dir / "agent_test_input.csv"
+    X_test.to_csv(test_csv, index=False)
+    X_test_t = pd.read_csv(test_csv, encoding="utf-8", on_bad_lines="skip")
 
     try:
         y_pred_raw = model.predict(X_test_t)

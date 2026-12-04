@@ -106,7 +106,7 @@ def loss_hypothesis(dataset_entry: dict, agent_agg_row, sensible_agg_row) -> str
                       "or target-encoding would preserve")
     elif mix == "mixed" and n_features >= 15:
         hints.append("many mixed-type columns — sensible_baseline's cardinality-based one-hot/target-encoding "
-                      "split is more deliberate than the agent's uniform per-column LabelEncoder")
+                      "split is more deliberate than the agent's uniform per-column ordinal encoding")
     if n_rows >= 20000:
         hints.append("large dataset — the agent's LLM-selected hyperparameters aren't tuned for scale the way "
                       "LightGBM's defaults, battle-tested at this row count, are")

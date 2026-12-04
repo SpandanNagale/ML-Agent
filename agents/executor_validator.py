@@ -143,6 +143,9 @@ class ExecutorValidatorAgent(BaseAgent):
                 fp = os.path.join(work_dir, f)
                 model_files.append(fp)
                 model_sizes[f] = os.path.getsize(fp)
+        # The bare estimator goes first: it is what _validate_model and callers of
+        # model_files[0] expect; inference_pipeline.joblib is a dict bundle with no predict().
+        model_files.sort(key=lambda p: os.path.basename(p) != "trained_model.joblib")
         checks["model_file_exists"] = len(model_files) > 0
         checks["model_file_size_ok"] = all(s > 0 for s in model_sizes.values()) if model_sizes else False
 

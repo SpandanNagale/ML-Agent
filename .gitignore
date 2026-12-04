@@ -53,3 +53,6 @@ htmlcov/
 
 # Screen recordings / demo videos
 *.mp4
+
+# readback session logs
+.readback/
