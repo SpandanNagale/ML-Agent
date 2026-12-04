@@ -50,3 +50,6 @@ ehthumbs.db
 .coverage
 htmlcov/
 .mypy_cache/
+
+# Screen recordings / demo videos
+*.mp4

@@ -4,7 +4,7 @@ The brain that coordinates everything. Receives the user's problem statement,
 decides which agent to call next, passes outputs between agents, and decides
 when to retry or escalate. Maintains the shared PipelineState.
 """
-import os, json, shutil
+import os, re, json, shutil
 from agents.base_agent import BaseAgent, GEMMA4
 from agents.problem_analyst import ProblemAnalystAgent
 from agents.dataset_hunter import DatasetHunterAgent
@@ -156,12 +156,32 @@ and escalation. You are the ONLY agent that communicates with the user."""
     # =========================================================================
     # STAGE 3: Schema Inspection
     # =========================================================================
+    def _target_from_problem(self) -> str:
+        """For a user-provided CSV there is no target hint, and the inspector would fall back
+        to the lowest-cardinality column (in an HR file: a leaky boolean, not the label).
+        Prefer a column the analysed target names, then one the problem statement names."""
+        path = self.state.dataset_local_path
+        if not path or not os.path.exists(path):
+            return ""
+        try:
+            import pandas as pd
+            columns = [str(c) for c in pd.read_csv(path, nrows=0).columns]
+        except Exception:
+            return ""
+        spec = self.state.problem_spec
+        for text in (spec.target_variable, spec.problem_statement):
+            text = (text or "").lower()
+            named = [c for c in columns if re.search(rf"(?<![\w]){re.escape(c.lower())}(?![\w])", text)]
+            if named:
+                return max(named, key=len)  # the most specific name mentioned
+        return ""
+
     def run_schema_inspection(self) -> dict:
         """Stage 3: Download and inspect the dataset schema."""
         print("\n[Stage 3] SchemaInspectorAgent inspecting dataset...")
         self.state.stage = "schema_inspection"
 
-        target_hint = self.state.selected_dataset.get("target_column", "")
+        target_hint = self.state.selected_dataset.get("target_column", "") or self._target_from_problem()
         schema = self.schema_inspector.inspect(
             self.state.selected_dataset,
             output_dir="outputs",

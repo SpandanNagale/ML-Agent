@@ -7,3 +7,6 @@ scipy
 lightgbm
 pyyaml
 pytest
+
+# MCP server (mcp_server.py) so Task-Agent can call this pipeline as a tool.
+mcp>=1.10,<2

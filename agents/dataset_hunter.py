@@ -65,6 +65,7 @@ Always respond with valid JSON."""
                 domain=domain,
                 problem_type=problem_type,
                 kaggle_json_path=kaggle_json_path,
+                query=problem_spec.problem_statement,
             )
 
             # Collect all candidates

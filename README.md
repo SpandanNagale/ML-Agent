@@ -132,3 +132,18 @@ Follow the interactive prompts to define your ML problem and view raw log dumps 
 
 *   **Ollama Speed**: Execution speed depends heavily on your hardware capabilities (especially CPU/GPU memory). Ensure Ollama has enough resources allocated to avoid connection timeouts.
 *   **Output Location**: Code, trained model weights, evaluation plots, and metadata are saved inside the dynamically created `outputs/` folder inside the workspace directory.
+
+## Use it from another agent (MCP)
+
+`mcp_server.py` exposes the pipeline as one MCP tool over stdio,
+`build_ml_pipeline(problem_statement, dataset_path="")`. It runs every stage automatically
+(hunting a public dataset unless you give a local CSV) and returns the metrics, the leakage
+audit and the path of the generated training script. A critical leakage finding stops the
+run, since no human is there to approve it.
+
+```bash
+venv/Scripts/python.exe mcp_server.py   # run from the repo root; stdout is the MCP channel
+```
+
+[Task-Agent](https://github.com/SpandanNagale/Task-Agent) registers it in `config/mcp.yaml`
+(group `ml`). It writes and runs code on this machine, so Task-Agent asks before each call.

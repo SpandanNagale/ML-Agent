@@ -55,51 +55,82 @@ def search_duckduckgo(query: str, max_results: int = 5) -> list[dict]:
 # UCI ML Repository REST API
 # ---------------------------------------------------------------------------
 
-def search_uci_api(keyword: str, problem_type: str = "") -> list[dict]:
+def _uci_get(url: str) -> dict:
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    req = urllib.request.Request(url)
+    req.add_header("User-Agent", "Mozilla/5.0 ML-Pipeline-Agent/1.0")
+    resp = urllib.request.urlopen(req, timeout=15, context=ctx)
+    return json.loads(resp.read().decode("utf-8"))
+
+
+# Words that say nothing about which dataset is meant; matching them finds noise
+# ("dataset" matches dozens of names, "build" matches "Residential Building").
+_UCI_STOPWORDS = {
+    "build", "create", "train", "make", "model", "models", "classifier", "classify",
+    "classification", "regression", "predict", "prediction", "predicts", "dataset",
+    "datasets", "data", "report", "test", "accuracy", "using", "with", "from", "that",
+    "their", "which", "whether", "machine", "learning", "detection", "detect", "analysis",
+}
+
+
+def _uci_name_matches(keyword: str, base: str) -> list[dict]:
+    """UCI's search matches dataset names. Try the whole keyword first, then each
+    meaningful word, keeping only datasets whose name contains that word as a whole
+    word, in the order the words appear in the keyword."""
+    phrase = keyword.strip()
+    if phrase:
+        hits = _uci_get(f"{base}/datasets/list?search={urllib.parse.quote(phrase)}").get("data") or []
+        if hits:
+            return hits
+    found, seen = [], set()
+    words = [w.strip(".,;:!?()\"'").lower() for w in keyword.split()]
+    for word in dict.fromkeys(w for w in words if len(w) > 3 and w not in _UCI_STOPWORDS):
+        data = _uci_get(f"{base}/datasets/list?search={urllib.parse.quote(word)}")
+        for hit in data.get("data") or []:
+            name_words = {t.strip(".,()-").lower() for t in str(hit.get("name", "")).split()}
+            if word in name_words and hit["id"] not in seen:
+                seen.add(hit["id"])
+                found.append(hit)
+    return found
+
+
+def search_uci_api(keyword: str, problem_type: str = "", max_results: int = 5) -> list[dict]:
     """
     Search the UCI ML Repository via its public REST API.
 
+    The API (archive.ics.uci.edu/api; the old archive-beta host is gone) matches dataset
+    *names*, so the keyword is searched alone, then word by word if that finds nothing.
+    Each hit's detail record gives a direct CSV download URL and the target column.
+
     Args:
-        keyword: Search keyword (e.g. domain like "cybersecurity").
-        problem_type: Optional problem type filter (classification, regression, etc.).
+        keyword: Search keyword (e.g. "iris" or "heart disease").
+        problem_type: Kept for compatibility; the name search cannot filter on it.
+        max_results: How many matches to fetch details for.
 
     Returns:
-        List of dicts with keys: id, name, url, download_url, description, source.
+        List of dicts with keys: id, name, url, download_url, description, source,
+        target_column.
     """
     results = []
+    base = "https://archive.ics.uci.edu/api"
     try:
-        # Build search URL
-        search_term = f"{keyword} {problem_type}".strip()
-        encoded = urllib.parse.quote(search_term)
-        api_url = f"https://archive-beta.ics.uci.edu/api/data?search={encoded}"
-
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-
-        req = urllib.request.Request(api_url)
-        req.add_header("User-Agent", "Mozilla/5.0 ML-Pipeline-Agent/1.0")
-        resp = urllib.request.urlopen(req, timeout=15, context=ctx)
-        data = json.loads(resp.read().decode("utf-8"))
-
-        # The API returns a list of datasets (or a payload with a "data" key)
-        datasets = data if isinstance(data, list) else data.get("data", data.get("payload", []))
-
-        for ds in datasets[:10]:  # cap at 10 for efficiency
-            ds_id = ds.get("id", ds.get("ID", ""))
-            ds_name = ds.get("name", ds.get("Name", "Unknown"))
-            ds_desc = ds.get("abstract", ds.get("description", ""))
-
-            # Construct download URL — UCI's standard download pattern
-            download_url = f"https://archive.ics.uci.edu/static/public/{ds_id}/{ds_name.replace(' ', '+')}.zip"
-
+        hits = _uci_name_matches(keyword, base)
+        for hit in hits[:max_results]:
+            detail = _uci_get(f"{base}/dataset?id={hit['id']}").get("data") or {}
+            data_url = detail.get("data_url")
+            if not data_url:  # no tabular CSV for this dataset (images, text, ...)
+                continue
+            target = detail.get("target_col") or []
             results.append({
-                "id": ds_id,
-                "name": ds_name,
-                "url": f"https://archive.ics.uci.edu/dataset/{ds_id}",
-                "download_url": download_url,
-                "description": ds_desc[:200] if ds_desc else "",
+                "id": detail.get("uci_id", hit["id"]),
+                "name": detail.get("name", hit.get("name", "Unknown")),
+                "url": detail.get("repository_url", f"https://archive.ics.uci.edu/dataset/{hit['id']}"),
+                "download_url": data_url,
+                "description": (detail.get("abstract") or "").strip()[:200],
                 "source": "UCI API",
+                "target_column": target[0] if target else "",
             })
     except urllib.error.URLError as e:
         print(f"    [WARN] UCI API request failed: {e}")
@@ -425,7 +456,7 @@ def validate_and_rank_urls(url_list: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def search_all_sources(domain: str, problem_type: str,
-                       kaggle_json_path: str = None) -> dict:
+                       kaggle_json_path: str = None, query: str = "") -> dict:
     """
     Search all available sources for datasets matching the domain and problem type.
 
@@ -468,6 +499,10 @@ def search_all_sources(domain: str, problem_type: str,
     # UCI API
     print("    Searching UCI ML Repository API...")
     all_results["uci"] = search_uci_api(domain, problem_type)
+    if not all_results["uci"] and query:
+        # UCI matches dataset names; a broad domain ("healthcare") rarely is one, the
+        # problem statement's own words ("iris", "wine") often are.
+        all_results["uci"] = search_uci_api(query, problem_type)
 
     # HuggingFace
     print("    Searching HuggingFace Datasets API...")

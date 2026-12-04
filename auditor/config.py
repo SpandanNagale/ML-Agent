@@ -16,6 +16,7 @@ DEFAULT_CONFIG = {
     },
     "single_feature_sweep": {
         "tolerance": 0.02,
+        "min_score": 0.9,
         "max_columns": 200,
     },
     "near_duplicate_rows": {

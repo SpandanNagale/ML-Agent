@@ -36,11 +36,17 @@ def _common_columns(X_train: pd.DataFrame, X_test: pd.DataFrame) -> list:
     return [c for c in X_train.columns if c in X_test.columns]
 
 
+def _is_text(s: pd.Series) -> bool:
+    """Text column under any pandas version. pandas 3 stores strings as the 'str' dtype,
+    not object, so `dtype == object` alone misses them (and crashed the model-based checks)."""
+    return pd.api.types.is_object_dtype(s) or pd.api.types.is_string_dtype(s)
+
+
 def _lgb_ready(df: pd.DataFrame) -> pd.DataFrame:
     """LightGBM handles pandas 'category' dtype natively; cast objects to it."""
     df = df.copy()
     for c in df.columns:
-        if df[c].dtype == object:
+        if _is_text(df[c]):
             df[c] = df[c].astype("category")
     return df
 
@@ -49,7 +55,7 @@ def _to_numeric(df: pd.DataFrame) -> pd.DataFrame:
     """Encode for sklearn trees, which need numeric input (no native categoricals)."""
     df = df.copy()
     for c in df.columns:
-        if df[c].dtype == object or str(df[c].dtype) == "category":
+        if _is_text(df[c]) or isinstance(df[c].dtype, pd.CategoricalDtype):
             df[c] = pd.Categorical(df[c]).codes
     df = df.apply(lambda s: s.fillna(s.median()) if pd.api.types.is_numeric_dtype(s) else s)
     return df.astype(float)
@@ -144,6 +150,9 @@ def adversarial_validation(X_train, X_test, y_train, y_test, meta) -> Finding:
 def single_feature_sweep(X_train, X_test, y_train, y_test, meta) -> Finding:
     cfg = meta.get("config", {}).get("single_feature_sweep", {})
     tolerance = cfg.get("tolerance", 0.02)
+    # Matching a weak full model (0.6 accuracy on a tiny file) is not leakage: a leak makes
+    # the single feature near-perfect, so it must also clear an absolute bar.
+    min_score = cfg.get("min_score", 0.9)
     max_columns = cfg.get("max_columns", 200)
     problem_type = meta.get("problem_type", "classification")
 
@@ -164,7 +173,7 @@ def single_feature_sweep(X_train, X_test, y_train, y_test, meta) -> Finding:
     flagged = []
     for c in cols:
         score = _fit_score_single_feature(Xtr[[c]], Xte[[c]], y_train, y_test, problem_type)
-        if abs(score - baseline_score) <= tolerance:
+        if score >= min_score and abs(score - baseline_score) <= tolerance:
             flagged.append({"feature": c, "score": round(score, 4)})
 
     severity = "critical" if flagged else "clean"
@@ -309,7 +318,7 @@ def _detect_datetime_columns(df: pd.DataFrame) -> list:
         non_null = s.dropna()
         if non_null.empty:
             continue
-        if s.dtype == object:
+        if _is_text(s):
             parsed = pd.to_datetime(non_null, errors="coerce", format="mixed")
             if parsed.notna().mean() >= 0.95:
                 found.append(c)
